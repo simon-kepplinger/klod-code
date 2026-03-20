@@ -1,18 +1,23 @@
 import argparse
-import os
-import sys
 import json
+import os
 
+from typing import cast
 from typing import List
-from openai import OpenAI, responses
+
+from openai import OpenAI
 from openai.types.chat import (
+    ChatCompletionMessageParam,
     ChatCompletionMessageToolCall,
+    ChatCompletionToolMessageParam,
+    ChatCompletionAssistantMessageParam,
     ChatCompletionToolParam,
 )
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
 
+client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
 TOOL_FILE: ChatCompletionToolParam = {
     "type": "function",
@@ -32,8 +37,31 @@ TOOL_FILE: ChatCompletionToolParam = {
     },
 }
 
+TOOL_WRITE: ChatCompletionToolParam = {
+    "type": "function",
+    "function": {
+        "name": "Write",
+        "description": "Write content to a file",
+        "parameters": {
+            "type": "object",
+            "required": ["file_path", "content"],
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "The path of the file to write to",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "The content to write to the file",
+                },
+            },
+        },
+    },
+}
+
 TOOL_HANDLERS = {
     "Read": lambda args: read_file(args["file_path"]),
+    "Write": lambda args: write_file(args["file_path"], args["content"]),
 }
 
 
@@ -42,7 +70,54 @@ def read_file(file_path: str) -> str:
         return f.read()
 
 
-def handle_tool_call(tool_call: ChatCompletionMessageToolCall):
+def write_file(file_path: str, content: str) -> str:
+    with open(file_path, "w") as f:
+        f.write(content)
+    return f"Wrote to {file_path} successfully."
+
+
+def call_llm(model, messages: List[ChatCompletionMessageParam]):
+    chat = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        tools=[TOOL_FILE, TOOL_WRITE],
+    )
+
+    if not chat.choices or len(chat.choices) == 0:
+        raise RuntimeError("no choices in response")
+
+    choice = chat.choices[0]
+
+    # handle tool calls recurisively
+    if choice.message.tool_calls:
+        messages.append(
+            cast(
+                ChatCompletionAssistantMessageParam,
+                choice.message.model_dump(exclude_none=True),
+            )
+        )
+
+        for tool_call in choice.message.tool_calls:
+            tool_message = handle_tool_call(tool_call)
+            messages.append(tool_message)
+
+        messages = call_llm(model, messages)
+
+    # simple assistence response
+    elif choice.message.content:
+        messages.append(
+            {
+                "role": choice.message.role,
+                "content": choice.message.content,
+            }
+        )
+
+    return messages
+
+
+def handle_tool_call(
+    tool_call: ChatCompletionMessageToolCall,
+) -> ChatCompletionToolMessageParam:
     name = tool_call.function.name
     args_str = tool_call.function.arguments
     args = json.loads(args_str)
@@ -50,7 +125,9 @@ def handle_tool_call(tool_call: ChatCompletionMessageToolCall):
     if name not in TOOL_HANDLERS:
         raise ValueError(f"No handler for function {name}")
 
-    return TOOL_HANDLERS[name](args)
+    response = TOOL_HANDLERS[name](args)
+
+    return {"role": "tool", "tool_call_id": tool_call.id, "content": response}
 
 
 def main():
@@ -62,32 +139,15 @@ def main():
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
-    client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+    model = args.m
 
-    chat = client.chat.completions.create(
-        model=args.m,
-        messages=[{"role": "user", "content": args.p}],
-        tools=[TOOL_FILE],
-    )
+    messages: List[ChatCompletionMessageParam] = [{"role": "user", "content": args.p}]
 
-    if not chat.choices or len(chat.choices) == 0:
-        raise RuntimeError("no choices in response")
+    response = call_llm(model, messages)
 
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!", file=sys.stderr)
+    out = response[-1].get("content").strip()
 
-    choice = chat.choices[0]
-
-    response = []
-
-    if choice.message.tool_calls:
-        for tool_call in choice.message.tool_calls:
-            response.append(handle_tool_call(tool_call))
-
-    if choice.message.content:
-        response.append(choice.message.content)
-
-    print("\n".join(response))
+    print(out)
 
 
 if __name__ == "__main__":
