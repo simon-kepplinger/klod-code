@@ -59,9 +59,25 @@ TOOL_WRITE: ChatCompletionToolParam = {
     },
 }
 
+TOOL_BASH: ChatCompletionToolParam = {
+    "type": "function",
+    "function": {
+        "name": "Bash",
+        "description": "Execute a shell command",
+        "parameters": {
+            "type": "object",
+            "required": ["command"],
+            "properties": {
+                "command": {"type": "string", "description": "The command to execute"}
+            },
+        },
+    },
+}
+
 TOOL_HANDLERS = {
     "Read": lambda args: read_file(args["file_path"]),
     "Write": lambda args: write_file(args["file_path"], args["content"]),
+    "Bash": lambda args: os.popen(args["command"]).read(),
 }
 
 
@@ -80,7 +96,7 @@ def call_llm(model, messages: List[ChatCompletionMessageParam]):
     chat = client.chat.completions.create(
         model=model,
         messages=messages,
-        tools=[TOOL_FILE, TOOL_WRITE],
+        tools=[TOOL_FILE, TOOL_WRITE, TOOL_BASH],
     )
 
     if not chat.choices or len(chat.choices) == 0:
