@@ -1,9 +1,14 @@
 import argparse
 import os
 import sys
+import json
 
-from openai import OpenAI
-from openai.types.chat import ChatCompletionToolParam
+from typing import List
+from openai import OpenAI, responses
+from openai.types.chat import (
+    ChatCompletionMessageToolCall,
+    ChatCompletionToolParam,
+)
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
@@ -26,6 +31,26 @@ TOOL_FILE: ChatCompletionToolParam = {
         },
     },
 }
+
+TOOL_HANDLERS = {
+    "Read": lambda args: read_file(args["file_path"]),
+}
+
+
+def read_file(file_path: str) -> str:
+    with open(file_path, "r") as f:
+        return f.read()
+
+
+def handle_tool_call(tool_call: ChatCompletionMessageToolCall):
+    name = tool_call.function.name
+    args_str = tool_call.function.arguments
+    args = json.loads(args_str)
+
+    if name not in TOOL_HANDLERS:
+        raise ValueError(f"No handler for function {name}")
+
+    return TOOL_HANDLERS[name](args)
 
 
 def main():
@@ -51,7 +76,18 @@ def main():
     # You can use print statements as follows for debugging, they'll be visible when running tests.
     print("Logs from your program will appear here!", file=sys.stderr)
 
-    print(chat.choices[0].message.content)
+    choice = chat.choices[0]
+
+    response = []
+
+    if choice.message.tool_calls:
+        for tool_call in choice.message.tool_calls:
+            response.append(handle_tool_call(tool_call))
+
+    if choice.message.content:
+        response.append(choice.message.content)
+
+    print("\n".join(response))
 
 
 if __name__ == "__main__":
