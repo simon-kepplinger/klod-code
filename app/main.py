@@ -3,9 +3,29 @@ import os
 import sys
 
 from openai import OpenAI
+from openai.types.chat import ChatCompletionToolParam
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
+
+
+TOOL_FILE: ChatCompletionToolParam = {
+    "type": "function",
+    "function": {
+        "name": "Read",
+        "description": "Read and return the contents of a file",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "The path to the file to read",
+                }
+            },
+            "required": ["file_path"],
+        },
+    },
+}
 
 
 def main():
@@ -22,6 +42,7 @@ def main():
     chat = client.chat.completions.create(
         model=args.m,
         messages=[{"role": "user", "content": args.p}],
+        tools=[TOOL_FILE],
     )
 
     if not chat.choices or len(chat.choices) == 0:
